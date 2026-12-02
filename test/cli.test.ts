@@ -3,6 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const here = import.meta.dirname;
@@ -228,4 +230,27 @@ test('an action property is reported the same when its steps are remembered', as
     assert.match(run([], { EVERYSTATE_EVAL_STATS: '1' }).stderr, /action property [^\n]*: reads [^\n]* [1-9]\d+ known/, name);
   }
   fs.rmSync(dir, { recursive: true });
+});
+
+test('-json-progress prints the progress reports as JSON lines before the result', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'everystate-progress-'));
+  fs.writeFileSync(path.join(dir, 'Count.tla'), "---- MODULE Count ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x < 5000 /\\ x' = x + 1\nSpec == Init /\\ [][Next]_x\n====\n");
+  fs.writeFileSync(path.join(dir, 'Count.cfg'), 'SPECIFICATION Spec\nCHECK_DEADLOCK FALSE\n');
+  const env = { ...process.env, EVERYSTATE_PROGRESS_MS: '0' };
+  for (const args of [[], ['-workers', '2']]) {
+    const r = spawnSync(bin, ['-json-progress', ...args, 'Count.tla'], { cwd: dir, encoding: 'utf8', env });
+    const lines = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
+    const result = lines.pop();
+    assert.deepEqual({ status: result.status, distinct: result.distinct }, { status: 'ok', distinct: 5001 }, args.join(' '));
+    assert.ok(lines.length > 0, args.join(' '));
+    let last = 0;
+    for (const { progress } of lines) {
+      assert.ok(progress.distinct >= last && progress.distinct <= 5001, JSON.stringify(progress));
+      last = progress.distinct;
+    }
+  }
+  // -json alone still prints only the result
+  const j = spawnSync(bin, ['-json', 'Count.tla'], { cwd: dir, encoding: 'utf8', env });
+  assert.equal(j.stdout.trim().split('\n').length, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
 });

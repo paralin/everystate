@@ -1910,7 +1910,7 @@ impl Par {
             return true;
         }
         let now = ck.ev.host.borrow().now_ms();
-        if now - ck.last_progress > 60000.0 {
+        if now - ck.last_progress > crate::checker::progress_interval() {
             ck.last_progress = now;
             events.progress(ck.depth, ck.generated, ck.states.len() as u64, (ck.states.len() - ck.head) as u64);
         }

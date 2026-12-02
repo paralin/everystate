@@ -2311,7 +2311,7 @@ impl<'a> Checker<'a> {
             }
             if sid & 1023 == 0 {
                 let now = ev.host.borrow().now_ms();
-                if now - self.last_progress > 60000.0 {
+                if now - self.last_progress > progress_interval() {
                     self.last_progress = now;
                     events.progress(self.depth, self.generated, self.states.len() as u64, (self.states.len() - self.head) as u64);
                 }
@@ -2320,4 +2320,10 @@ impl<'a> Checker<'a> {
         self.sync_stats();
         self.result("ok")
     }
+}
+
+/// Milliseconds between two progress reports: TLC's minute, or EVERYSTATE_PROGRESS_MS (for tests).
+pub(crate) fn progress_interval() -> f64 {
+    static MS: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| std::env::var("EVERYSTATE_PROGRESS_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(60000.0))
 }
