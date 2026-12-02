@@ -12,4 +12,6 @@ Spec == Init /\ [][Step]_x
 Unbounded == Init /\ [][Count]_x
 Fair == Spec /\ WF_x(Step)
 NeverThree == [](x = 1 => [](x # 3))
+\* holds in every behaviour: a second property beside NeverThree
+StartsAtZero == <>(x = 0)
 ====

@@ -80,6 +80,9 @@ struct Pem {
     ae_state: Vec<L>,
     ae_action: Vec<L>,
     ea: Vec<L>,
+    /// the index in `live_props` of the property a behaviour satisfying this disjunct violates, when
+    /// known
+    prop: Option<usize>,
 }
 struct Group {
     tf: L,
@@ -580,18 +583,49 @@ impl<'a, 'b> Liveness<'a, 'b> {
         }
     }
 
-    fn whole_formula(&mut self) -> R<L> {
+    /// The conjunction of the fairness conditions, and each temporal property, in the order of
+    /// `live_props`.
+    fn temporal_parts(&mut self) -> R<(L, Vec<L>)> {
         let m = self.model;
         let mut fair = vec![];
         for f in &m.fairness {
             fair.push(self.to_live(f.e, &f.ctx)?);
         }
-        let fair = mk_junc(true, fair);
         let mut props = vec![];
         for p in &m.live_props {
             props.push(self.to_live(p.e, &p.ctx)?);
         }
+        Ok((mk_junc(true, fair), props))
+    }
+
+    /// The formula a counterexample satisfies: the fairness conditions and the negation of some
+    /// property.
+    fn whole_formula(&mut self) -> R<L> {
+        let (fair, props) = self.temporal_parts()?;
         Ok(mk_junc(true, vec![fair, mk_junc(false, props.iter().map(mk_not).collect())]))
+    }
+
+    /// The key of a disjunct of the normal form, independent of the order of its conjuncts.
+    fn disjunct_key(&self, d: &[L]) -> String {
+        let mut ks: Vec<String> = d.iter().map(|x| self.key(x)).collect();
+        ks.sort();
+        ks.dedup();
+        ks.join(";")
+    }
+
+    /// The property each disjunct of the whole formula refutes, by `disjunct_key`. The normal form of
+    /// `fair /\ (~p1 \/ ... \/ ~pn)` is the union of those of `fair /\ ~pi`, so a behaviour that
+    /// satisfies a disjunct of the latter violates `pi`. A disjunct found under several properties
+    /// names the first; one that simplification of the whole formula made unlike any of them names none.
+    fn disjunct_props(&self, fair: &L, props: &[L]) -> R<HashMap<String, usize>> {
+        let mut origin = HashMap::new();
+        for (i, p) in props.iter().enumerate() {
+            let f = mk_junc(true, vec![fair.clone(), mk_not(p)]);
+            for d in self.dnf(&self.simp(&self.push_neg(&f, false)))? {
+                origin.entry(self.disjunct_key(&d)).or_insert(i);
+            }
+        }
+        Ok(origin)
     }
 
     /// Normalise the temporal formulas; returns the number of tableau branches (0 = nothing to check).
@@ -603,11 +637,14 @@ impl<'a, 'b> Liveness<'a, 'b> {
             return Ok(0);
         }
         self.groups = Some(vec![]);
-        let formula = self.whole_formula()?;
+        let (fair, props) = self.temporal_parts()?;
+        let origin = if props.len() > 1 { self.disjunct_props(&fair, &props)? } else { HashMap::new() };
+        let formula = mk_junc(true, vec![fair, mk_junc(false, props.iter().map(mk_not).collect())]);
         let nf = self.simp(&self.push_neg(&formula, false));
         let disjuncts = self.dnf(&nf)?;
         for d in disjuncts {
-            let mut pem = Pem { ae_state: vec![], ae_action: vec![], ea: vec![] };
+            let prop = if props.len() == 1 { Some(0) } else { origin.get(&self.disjunct_key(&d)).copied() };
+            let mut pem = Pem { ae_state: vec![], ae_action: vec![], ea: vec![], prop };
             let mut tfs: Vec<L> = vec![];
             for c in d {
                 let mut handled = false;
@@ -1074,7 +1111,7 @@ impl<'a, 'b> Liveness<'a, 'b> {
             if !ok {
                 continue;
             }
-            return Ok(Some(self.counterexample(&targets, g)?));
+            return Ok(Some(self.counterexample(&targets, g, pem.prop)?));
         }
         Ok(None)
     }
@@ -1150,7 +1187,8 @@ impl<'a, 'b> Liveness<'a, 'b> {
         Ok(None)
     }
 
-    fn counterexample(&mut self, targets: &[(u32, i64)], g: &Graph) -> R<CheckResult> {
+    /// The lasso through `targets` that violates the property `prop` (an index in `live_props`).
+    fn counterexample(&mut self, targets: &[(u32, i64)], g: &Graph, prop: Option<usize>) -> R<CheckResult> {
         let c = self.checker;
         let internal = || err::<(Vec<u32>, Vec<u32>)>("error", "internal error: no path while building a liveness counterexample".into());
         let comp = g.comp;
@@ -1226,9 +1264,8 @@ impl<'a, 'b> Liveness<'a, 'b> {
             have_loop_action = loop_action.is_some();
         }
         let stutter = steps.len() - 1 == loop_start && !have_loop_action;
-        let names: Vec<&String> = self.model.live_props.iter().map(|p| &p.name).collect();
         let mut r = c.result("liveness");
-        r.name = if names.len() == 1 { Some(names[0].clone()) } else { None };
+        r.name = prop.map(|i| self.model.live_props[i].name.clone());
         r.trace = Some(steps);
         r.loop_to = Some(if stutter { -1 } else { loop_start as i64 });
         r.loop_action = loop_action;
@@ -1345,6 +1382,8 @@ fn describe(e: &Fail) -> String {
 
 /// One branch: its tableau and the pairs reached so far.
 struct OnflyGroup {
+    /// the property a finite counterexample of this branch violates (see `Pem::prop`)
+    prop: Option<usize>,
     preds: Vec<Vec<L>>,
     succ: Vec<Vec<u32>>,
     init: Vec<u32>,
@@ -1507,9 +1546,7 @@ pub(crate) fn expanded(ck: &mut Checker, sid: usize, load: &mut dyn FnMut(&Check
                     steps.push(TraceStep { state: load(c, s), action, id: s as i64 });
                 }
                 let mut r = c.result("liveness");
-                if c.model.live_props.len() == 1 {
-                    r.name = Some(c.model.live_props[0].name.clone());
-                }
+                r.name = g.prop.map(|i| c.model.live_props[i].name.clone());
                 r.trace = Some(steps);
                 r.loop_to = Some(-1);
                 r.finite = true;
@@ -1701,9 +1738,12 @@ impl PreparedLiveness {
         let live = Liveness::new(model, checker);
         let mut groups = vec![];
         for g in &self.groups {
-            if matches!(&*g.tf, LE::Bool(_)) || !g.pems.iter().any(|p| p.ae_state.is_empty() && p.ae_action.is_empty() && p.ea.is_empty()) {
-                continue;
-            }
+            // a finite prefix that reaches the empty particle satisfies the disjuncts of the branch
+            // without fairness constraints
+            let finite = match g.pems.iter().find(|p| p.ae_state.is_empty() && p.ae_action.is_empty() && p.ea.is_empty()) {
+                Some(p) if !matches!(&*g.tf, LE::Bool(_)) => p,
+                _ => continue,
+            };
             let tb = match live.build_tableau(&g.tf) {
                 Ok(tb) => tb,
                 Err(_) => continue, // reported by the check of the graph
@@ -1713,6 +1753,7 @@ impl PreparedLiveness {
                 continue;
             }
             groups.push(OnflyGroup {
+                prop: finite.prop,
                 preds: tb.parts.iter().map(|p| p.preds.clone()).collect(),
                 succ: tb.parts.iter().map(|p| p.succ.iter().map(|q| *q as u32).collect()).collect(),
                 init: tb.init.iter().map(|q| *q as u32).collect(),
