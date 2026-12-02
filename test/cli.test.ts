@@ -254,3 +254,18 @@ test('-json-progress prints the progress reports as JSON lines before the result
   assert.equal(j.stdout.trim().split('\n').length, 1);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('-DTLA-Library names the directories searched for modules after the spec\'s', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'everystate-library-'));
+  for (const d of ['spec', 'a', 'b']) fs.mkdirSync(path.join(dir, d));
+  fs.writeFileSync(path.join(dir, 'spec', 'UsesLib.tla'), '---- MODULE UsesLib ----\nEXTENDS LibA, LibB\nVARIABLE x\nInit == x = A + B\nNext == UNCHANGED x\n====\n');
+  fs.writeFileSync(path.join(dir, 'spec', 'UsesLib.cfg'), 'INIT Init\nNEXT Next\nINVARIANT Sum\n');
+  fs.writeFileSync(path.join(dir, 'a', 'LibA.tla'), '---- MODULE LibA ----\nA == 1\n====\n');
+  fs.writeFileSync(path.join(dir, 'b', 'LibB.tla'), '---- MODULE LibB ----\nEXTENDS Naturals\nB == 2\nSum == 1 + 2 = 3\n====\n');
+  const check = (...args: string[]) => spawnSync(bin, ['-json', ...args, 'UsesLib.tla'], { cwd: path.join(dir, 'spec'), encoding: 'utf8' });
+  assert.notEqual(check().status, 0);
+  const r = check(`-DTLA-Library=${path.join(dir, 'a')}:../b`);
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(JSON.parse(r.stdout.trim()).distinct, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
