@@ -638,12 +638,15 @@ impl<'a, 'b> Liveness<'a, 'b> {
         }
         self.groups = Some(vec![]);
         let (fair, props) = self.temporal_parts()?;
-        let origin = if props.len() > 1 { self.disjunct_props(&fair, &props)? } else { HashMap::new() };
+        // When every part comes from one configuration PROPERTY, every disjunct violates it.
+        let names = &self.model.live_prop_names;
+        let one = names.iter().all(|n| *n == names[0]);
+        let origin = if one { HashMap::new() } else { self.disjunct_props(&fair, &props)? };
         let formula = mk_junc(true, vec![fair, mk_junc(false, props.iter().map(mk_not).collect())]);
         let nf = self.simp(&self.push_neg(&formula, false));
         let disjuncts = self.dnf(&nf)?;
         for d in disjuncts {
-            let prop = if props.len() == 1 { Some(0) } else { origin.get(&self.disjunct_key(&d)).copied() };
+            let prop = if one { Some(0) } else { origin.get(&self.disjunct_key(&d)).copied() };
             let mut pem = Pem { ae_state: vec![], ae_action: vec![], ea: vec![], prop };
             let mut tfs: Vec<L> = vec![];
             for c in d {
@@ -1265,7 +1268,7 @@ impl<'a, 'b> Liveness<'a, 'b> {
         }
         let stutter = steps.len() - 1 == loop_start && !have_loop_action;
         let mut r = c.result("liveness");
-        r.name = prop.map(|i| self.model.live_props[i].name.clone());
+        r.name = prop.map(|i| self.model.live_prop_names[i].clone());
         r.trace = Some(steps);
         r.loop_to = Some(if stutter { -1 } else { loop_start as i64 });
         r.loop_action = loop_action;
@@ -1546,7 +1549,7 @@ pub(crate) fn expanded(ck: &mut Checker, sid: usize, load: &mut dyn FnMut(&Check
                     steps.push(TraceStep { state: load(c, s), action, id: s as i64 });
                 }
                 let mut r = c.result("liveness");
-                r.name = g.prop.map(|i| c.model.live_props[i].name.clone());
+                r.name = g.prop.map(|i| c.model.live_prop_names[i].clone());
                 r.trace = Some(steps);
                 r.loop_to = Some(-1);
                 r.finite = true;

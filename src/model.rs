@@ -46,6 +46,10 @@ pub struct Model {
     pub action_constraints: Vec<Pred>,
     pub fairness: Vec<Pred>,
     pub live_props: Vec<Pred>,
+    /// For each entry of `live_props`, the configuration PROPERTY it was split from. A violated
+    /// temporal property is reported under this name, as TLC reports it, while `live_props` keeps
+    /// the name of each part.
+    pub live_prop_names: Vec<String>,
     pub symmetry: Option<Vec<HashMap<StrId, StrId>>>,
     pub view: Option<Pred>,
     pub alias: Option<Pred>,
@@ -97,6 +101,9 @@ struct Builder {
     implied_actions: Vec<Pred>,
     fairness: Vec<Pred>,
     live_props: Vec<Pred>,
+    live_prop_names: Vec<String>,
+    /// The configuration PROPERTY that `process_prop` is splitting.
+    property: String,
     next_pred: Option<(N, C, String)>,
 }
 
@@ -256,6 +263,10 @@ impl Builder {
     fn part_name(&self, e: N) -> String {
         loc_str(&e.loc, &e.module_str().unwrap_or_default())
     }
+    fn push_live(&mut self, nm: &str, e: N, ctx: &C) {
+        self.live_props.push(Pred { name: nm.to_string(), e, ctx: ctx.clone() });
+        self.live_prop_names.push(self.property.clone());
+    }
     fn process_prop(&mut self, e: N, ctx: &C, nm: &str) -> R<()> {
         let ev = self.ev;
         match &e.e {
@@ -309,7 +320,7 @@ impl Builder {
                     self.invariants.push(Pred { name: nm2, e: arg, ctx: ctx.clone() });
                     return Ok(());
                 }
-                self.live_props.push(Pred { name: nm.to_string(), e, ctx: ctx.clone() });
+                self.push_live(nm, e, ctx);
                 return Ok(());
             }
             _ => {}
@@ -318,7 +329,7 @@ impl Builder {
         if l <= 1 {
             self.implied_inits.push(Pred { name: nm.to_string(), e, ctx: ctx.clone() });
         } else if l == 3 {
-            self.live_props.push(Pred { name: nm.to_string(), e, ctx: ctx.clone() });
+            self.push_live(nm, e, ctx);
         } else {
             return config_err(format!("The property {} is an action-level formula; TLC can only check action properties of the form [][A]_v.", nm));
         }
@@ -498,7 +509,7 @@ pub fn build_model(root_name: &str, resolve: SourceResolver, cfg: &Config, host:
         }
     }
 
-    let mut b = Builder { ev, inits: vec![], actions: vec![], invariants: vec![], implied_inits: vec![], implied_actions: vec![], fairness: vec![], live_props: vec![], next_pred: None };
+    let mut b = Builder { ev, inits: vec![], actions: vec![], invariants: vec![], implied_inits: vec![], implied_actions: vec![], fairness: vec![], live_props: vec![], live_prop_names: vec![], property: String::new(), next_pred: None };
     let mut constraints = vec![];
     let mut action_constraints = vec![];
     let mut postconditions = vec![];
@@ -610,6 +621,7 @@ pub fn build_model(root_name: &str, resolve: SourceResolver, cfg: &Config, host:
 
     // ---- properties ----
     for n in &cfg.properties {
+        b.property = n.to_string();
         b.process_prop(mk_app(n, get_def(n, "property")?), &None, n)?;
     }
 
@@ -701,6 +713,7 @@ pub fn build_model(root_name: &str, resolve: SourceResolver, cfg: &Config, host:
         action_constraints,
         fairness: b.fairness,
         live_props: b.live_props,
+        live_prop_names: b.live_prop_names,
         symmetry,
         view,
         alias,

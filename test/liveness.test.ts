@@ -46,6 +46,15 @@ for (const [props, name] of [['P1 P3', 'P3'], ['P3 P1', 'P3'], ['P1 P4 P2', 'P4'
     assert.deepEqual(pick(JSON.parse(r.stdout.trim())), { status: 'liveness', name });
   });
 }
+// A property that splits into parts, by a conjunction or a quantifier, is reported under its own
+// name, as TLC reports it, not under the name or location of the part.
+for (const [props, name] of [['P8', 'P8'], ['P1 P8', 'P8'], ['P9', 'P9'], ['P9 P1', 'P9']]) {
+  test(`HandFair PROPERTY ${props} names ${name}, not a part of it`, () => {
+    const r = check('HandFair', `SPECIFICATION Spec\nCONSTANT K = 2\nPROPERTY ${props}\nCHECK_DEADLOCK FALSE\n`, ['-json']);
+    assert.equal(r.status, 13, r.stdout);
+    assert.deepEqual(pick(JSON.parse(r.stdout.trim())), { status: 'liveness', name });
+  });
+}
 for (const props of ['StartsAtZero NeverThree', 'NeverThree StartsAtZero']) {
   test(`a counterexample found during the search names its property: ${props}`, () => {
     const r = check('SafetyShaped', `SPECIFICATION Unbounded\nPROPERTY ${props}\n`, ['-json']);

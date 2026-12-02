@@ -22,4 +22,7 @@ P4 == (<>[](y = 0) /\ <>[](x < K)) => Reach
 P5 == (<>[](x > 0) /\ <>[](y = 1) /\ FairAll) => <>[](x = K /\ y = 1)
 P6 == FairAll => []<>(y = 0)
 P7 == (FairOne /\ FairMixed) => (<>[](x = K) /\ <>[](y \in {0, 1}))
+\* P3 as a conjunction of named parts, and split by a quantifier
+P8 == P1 /\ P3
+P9 == \A i \in 0..1 : (FairMixed => <>(x = K /\ i \in 0..1))
 ====
